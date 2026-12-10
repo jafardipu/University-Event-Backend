@@ -8,9 +8,9 @@ import { User } from '../modules/user/user.models';
 
 const auth = (...userRoles: string[]) => {
   return catchAsync(async (req, res, next) => {
-    const token = req?.headers?.authorization?.split(' ')[1];
+    const [scheme, token] = req?.headers?.authorization?.split(' ') ?? [];
 
-    if (!token) {
+    if (!token || scheme?.toLowerCase() !== 'bearer') {
       throw new AppError(httpStatus.UNAUTHORIZED, 'you are not authorized!');
     }
     let decode;
@@ -23,15 +23,20 @@ const auth = (...userRoles: string[]) => {
       throw new AppError(httpStatus.UNAUTHORIZED, 'unauthorized');
     }
     const { role, userId } = decode;
-    const isUserExist = User.IsUserExistId(userId);
-    if (!isUserExist) {
-      throw new AppError(httpStatus.NOT_FOUND, 'user not found');
-    }
-    if (userRoles && !userRoles.includes(role)) {
-      throw new AppError(httpStatus.UNAUTHORIZED, 'You are not authorized');
+    if (!role || !userId) {
+      throw new AppError(httpStatus.UNAUTHORIZED, 'unauthorized');
     }
 
-    req.user = decode;
+    const user = await User.findById(userId).select('role isDeleted');
+    if (!user || user.isDeleted) {
+      throw new AppError(httpStatus.UNAUTHORIZED, 'user not found');
+    }
+    // Use the role stored in the database, so a role change takes effect immediately
+    if (userRoles.length && !userRoles.includes(user.role)) {
+      throw new AppError(httpStatus.FORBIDDEN, 'You are not authorized');
+    }
+
+    req.user = { ...decode, role: user.role };
     next();
   });
 };

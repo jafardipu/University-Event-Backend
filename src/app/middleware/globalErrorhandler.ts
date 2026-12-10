@@ -85,26 +85,17 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
     });
     // message = req.t(message);
   }
-  try {
-    res.status(statusCode).json({
-      success: false,
-      message: message,
-      // message: message,
-      errorSources: errorSources,
-      err,
-      stack: config.NODE_ENV === 'development' ? err?.stack : null,
-    });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } catch (err: any) {
-    res.status(statusCode).json({
-      success: false,
-      // message: message? req.t(message) : null,
-      message: message,
-      errorSources,
-      err,
-      stack: config.NODE_ENV === 'development' ? err?.stack : null,
-    });
+  const isDev = config.NODE_ENV === 'development';
+  if (statusCode >= 500) {
+    console.error(err);
   }
+  res.status(statusCode).json({
+    success: false,
+    message,
+    errorSources,
+    // internal error details are only exposed while developing
+    ...(isDev ? { err, stack: err?.stack } : {}),
+  });
 };
 
 export default globalErrorHandler;

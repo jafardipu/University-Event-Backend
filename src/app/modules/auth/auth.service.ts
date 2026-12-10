@@ -89,24 +89,18 @@ const login = async (payload: { email: string }, req: Request) => {
 // --------------------------------------- login admin  ----------------
 const loginAdmin = async (payload: TLogin, req: Request) => {
   const user = await User.isUserExist(payload?.email);
-  if (!user) {
-    throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-  }
-
-  if (user?.isDeleted) {
-    throw new AppError(httpStatus.FORBIDDEN, 'This user is deleted');
-  }
-
-  if (!(await User.isPasswordMatched(payload.password, user?.password!))) {
-    throw new AppError(httpStatus.BAD_REQUEST, 'Password does not match');
+  // Same message for unknown email and wrong password, so accounts can't be discovered
+  if (
+    !user ||
+    user?.isDeleted ||
+    !user?.password ||
+    !(await User.isPasswordMatched(payload.password, user.password))
+  ) {
+    throw new AppError(httpStatus.UNAUTHORIZED, 'Invalid email or password');
   }
 
   if (user?.role !== 'admin') {
     throw new AppError(httpStatus.FORBIDDEN, 'You are not valid admin');
-  }
-
-  if (!user?.verification?.status) {
-    throw new AppError(httpStatus.FORBIDDEN, 'User account is not verified');
   }
 
   const jwtPayload: { userId: string; role: string; email: string } = {
@@ -160,24 +154,18 @@ const loginAdmin = async (payload: TLogin, req: Request) => {
 // --------------------------------------- login admin or staff  ----------------
 const loginStaff = async (payload: TLogin, req: Request) => {
   const user = await User.isUserExist(payload?.email);
-  if (!user) {
-    throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-  }
-
-  if (user?.isDeleted) {
-    throw new AppError(httpStatus.FORBIDDEN, 'This user is deleted');
-  }
-
-  if (!(await User.isPasswordMatched(payload.password, user?.password!))) {
-    throw new AppError(httpStatus.BAD_REQUEST, 'Password does not match');
+  // Same message for unknown email and wrong password, so accounts can't be discovered
+  if (
+    !user ||
+    user?.isDeleted ||
+    !user?.password ||
+    !(await User.isPasswordMatched(payload.password, user.password))
+  ) {
+    throw new AppError(httpStatus.UNAUTHORIZED, 'Invalid email or password');
   }
 
   if (user?.role !== 'staff') {
     throw new AppError(httpStatus.FORBIDDEN, 'You are not valid staff');
-  }
-
-  if (!user?.verification?.status) {
-    throw new AppError(httpStatus.FORBIDDEN, 'User account is not verified');
   }
 
   const jwtPayload: { userId: string; role: string; email: string } = {
@@ -299,10 +287,12 @@ const forgotPassword = async (email: string) => {
 
   await User.findByIdAndUpdate(user?._id, {
     needsPasswordChange: true,
+    // status stays false until the OTP is verified via /otp/verify-otp
     verification: {
       otp,
       expiresAt,
-      status: true,
+      status: false,
+      attempts: 0,
     },
   });
 
@@ -345,7 +335,7 @@ const resetPassword = async (token: string, payload: TResetPassword) => {
     'isDeleted verification',
   );
 
-  if (!user) {
+  if (!user || user.isDeleted) {
     throw new AppError(httpStatus.NOT_FOUND, 'User not found');
   }
   if (new Date() > user?.verification?.expiresAt) {
@@ -370,9 +360,11 @@ const resetPassword = async (token: string, payload: TResetPassword) => {
     password: hashedPassword,
     needsPasswordChange: false,
     passwordChangedAt: new Date(),
+    // one reset per verified OTP
     verification: {
       otp: 0,
-      status: true,
+      status: false,
+      attempts: 0,
     },
   });
 
@@ -382,7 +374,15 @@ const resetPassword = async (token: string, payload: TResetPassword) => {
 // Refresh token
 const refreshToken = async (token: string) => {
   // Checking if the given token is valid
-  const decoded = verifyToken(token, config.jwt_refresh_secret as string);
+  if (!token) {
+    throw new AppError(httpStatus.UNAUTHORIZED, 'Refresh token is required');
+  }
+  let decoded;
+  try {
+    decoded = verifyToken(token, config.jwt_refresh_secret as string);
+  } catch (err) {
+    throw new AppError(httpStatus.UNAUTHORIZED, 'Session has expired');
+  }
   const { userId } = decoded;
   const user = await User.IsUserExistId(userId);
 

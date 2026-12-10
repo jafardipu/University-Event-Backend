@@ -25,7 +25,7 @@ const loginAdmin = catchAsync(async (req: Request, res: Response) => {
   const { refreshToken } = result;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cookieOptions: any = {
-    secure: false,
+    secure: config.NODE_ENV === 'production',
     httpOnly: true,
     maxAge: 31536000000,
   };
@@ -49,7 +49,7 @@ const loginStaff = catchAsync(async (req: Request, res: Response) => {
   const { refreshToken } = result;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const cookieOptions: any = {
-    secure: false,
+    secure: config.NODE_ENV === 'production',
     httpOnly: true,
     maxAge: 31536000000,
   };
@@ -104,7 +104,11 @@ const resetPassword = catchAsync(async (req: Request, res: Response) => {
 
 // refresh token
 const refreshToken = catchAsync(async (req: Request, res: Response) => {
-  const { refreshToken } = req.cookies;
+  // Web dashboard sends the httpOnly cookie; mobile apps send it in the body or a header
+  const refreshToken =
+    req.cookies?.refreshToken ||
+    req.body?.refreshToken ||
+    (req.headers['refresh-token'] as string | undefined);
   const result = await authServices.refreshToken(refreshToken);
   sendResponse(res, {
     statusCode: httpStatus.OK,

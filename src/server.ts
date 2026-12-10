@@ -4,17 +4,17 @@ import mongoose from 'mongoose';
 import app from './app';
 import config from './app/config';
 import { defaultTask } from './app/utils/defaultTask';
-import colors from 'colors';  
+import colors from 'colors';
 
 let server: Server;
 const socketServer = createServer(app);
-let currentPort: number = Number(config.port) | 5000;
+let currentPort: number = Number(config.port) || 5000;
 let portCount = 0;
 
 async function main() {
-  try { 
+  try {
     await mongoose.connect(config.database_url as string);
-    defaultTask();
+    await defaultTask();
     server = app.listen(Number(currentPort), config.ip as string, () => {
       console.log(
         colors.italic.green.bold(
@@ -22,7 +22,6 @@ async function main() {
         ),
       );
     });
-    
 
     // server.on('error', (err: any) => {
     //   if (err.code === 'EADDRINUSE') {
@@ -79,11 +78,12 @@ process.on('unhandledRejection', err => {
     server.close(() => {
       process.exit(1);
     });
+  } else {
+    process.exit(1);
   }
-  process.exit(1);
 });
 
-process.on('uncaughtException', () => {
-  console.log(`😈 uncaughtException is detected , shutting down ...`);
+process.on('uncaughtException', err => {
+  console.log(`😈 uncaughtException is detected , shutting down ...`, err);
   process.exit(1);
 });

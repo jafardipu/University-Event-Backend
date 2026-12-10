@@ -102,7 +102,6 @@ const getUserAttendanceStats = catchAsync(
   },
 );
 
-
 const qrCodeScan = catchAsync(async (req: Request, res: Response) => {
   const { email } = req.body;
   const result = await userService.qrCodeScan(email);
@@ -152,7 +151,7 @@ const updateMyProfile = catchAsync(async (req: Request, res: Response) => {
     });
   }
 
-  const result = await userService.updateUser(req?.user?.userId, req.body);
+  const result = await userService.updateMyProfile(req?.user?.userId, req.body);
   sendResponse(res, {
     statusCode: httpStatus.OK,
     success: true,

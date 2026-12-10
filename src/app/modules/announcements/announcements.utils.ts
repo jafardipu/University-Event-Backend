@@ -1,109 +1,81 @@
-import admin from 'firebase-admin';
-import httpStatus from 'http-status';
-import file from '../../firebase/firebase.json';
-import AppError from '../../error/AppError';
+import { getFirebaseAdmin } from '../../utils/firebase';
 import { User } from '../user/user.models';
-// import { Notification } from '../notification/notification.model';
-
-admin.initializeApp({
-  credential: admin.credential.cert(file as any),
-});
 
 type NotificationPayload = {
   title: string;
   description: string;
 };
 
+export type PushResult = { successCount: number; failureCount: number };
+
+// Firebase accepts at most 500 tokens per multicast request
+const BATCH_SIZE = 500;
+
+const INVALID_TOKEN_CODES = [
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+  'messaging/invalid-argument',
+];
+
 export const sendNotification = async (
-  fcmToken: string[],
+  fcmTokens: string[],
   payload: NotificationPayload,
-): Promise<any> => {
-  try {
-    const response = await admin.messaging().sendEachForMulticast({
-      tokens: fcmToken,
-      notification: {
-        title: payload.title,
-        body: payload.description,
-      },
-      apns: {
-        headers: {
-          'apns-push-type': 'alert',
+): Promise<PushResult> => {
+  const result: PushResult = { successCount: 0, failureCount: 0 };
+  const firebase = getFirebaseAdmin();
+  if (!firebase || !fcmTokens.length) return result;
+
+  const invalidTokens: string[] = [];
+
+  for (let i = 0; i < fcmTokens.length; i += BATCH_SIZE) {
+    const tokens = fcmTokens.slice(i, i + BATCH_SIZE);
+    try {
+      const response = await firebase.messaging().sendEachForMulticast({
+        tokens,
+        notification: {
+          title: payload.title,
+          body: payload.description,
         },
-        payload: {
-          aps: {
-            badge: 1,
-            sound: 'default',
+        apns: {
+          headers: {
+            'apns-push-type': 'alert',
+          },
+          payload: {
+            aps: {
+              badge: 1,
+              sound: 'default',
+            },
           },
         },
-      },
-    });
-
-    // if (response.successCount) {
-    //   fcmToken?.map(async token => {
-    //     try {
-    //       if (token) {
-    //         const notification: any = {
-    //           title: payload.title,
-    //           body: payload.description,
-    //           userId: payload.userId,
-    //         };
-
-    //         if (payload.data) {
-    //           notification.data = payload.data;
-    //         }
-
-    //         payload.link = payload.link || '';
-
-    //         const res = await Notification.create({
-    //           data: notification,
-    //         });
-    //       } else {
-    //         console.log('Token not found');
-    //       }
-    //     } catch (error) {
-    //       console.log(error);
-    //     }
-    //   });
-    // }
-
-    // console.log('Response:', response.responses);
-
-    return response;
-  } catch (error: any) {
-    console.error('Error sending message:', error);
-    if (error?.code === 'messaging/third-party-auth-error') {
-      return null;
-    } else {
-      console.error('Error sending message:', error);
-      throw new AppError(
-        httpStatus.NOT_IMPLEMENTED,
-        error.message || 'Failed to send notification',
-      );
+      });
+      result.successCount += response.successCount;
+      result.failureCount += response.failureCount;
+      response.responses.forEach((r, idx) => {
+        if (!r.success && INVALID_TOKEN_CODES.includes(r.error?.code ?? '')) {
+          invalidTokens.push(tokens[idx]);
+        }
+      });
+    } catch (error) {
+      console.error('Error sending push notifications:', error);
+      result.failureCount += tokens.length;
     }
   }
+
+  // Remove tokens of uninstalled apps / logged-out devices
+  if (invalidTokens.length) {
+    await User.updateMany(
+      { fcmToken: { $in: invalidTokens } },
+      { $set: { fcmToken: null } },
+    );
+  }
+
+  return result;
 };
 
 export const getAllFcmTokens = async (): Promise<string[]> => {
-  const result = await User.aggregate([
-    {
-      $match: {
-        isDeleted: false,
-        fcmToken: { $ne: null },
-      },
-    },
-    {
-      $group: {
-        _id: null,
-        fcmTokens: { $push: '$fcmToken' },
-      },
-    },
-    {
-      $project: {
-        _id: 0,
-        fcmTokens: 1,
-      },
-    },
-  ]);
-
-  return result[0]?.fcmTokens ?? [];
+  const tokens = await User.distinct('fcmToken', {
+    isDeleted: false,
+    fcmToken: { $nin: [null, ''] },
+  });
+  return tokens as string[];
 };

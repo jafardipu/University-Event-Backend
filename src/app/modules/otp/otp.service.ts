@@ -1,7 +1,7 @@
 import httpStatus from 'http-status';
 import AppError from '../../error/AppError';
 import jwt, { JwtPayload, Secret } from 'jsonwebtoken';
-import { generateOtp } from '../../utils/otpGenerator';
+import { generateOtp, MAX_OTP_ATTEMPTS } from '../../utils/otpGenerator';
 import moment from 'moment';
 import { sendEmail } from '../../utils/mailSender';
 import config from '../../config';
@@ -46,7 +46,20 @@ const verifyOtp = async (
       'OTP has expired. Please resend it',
     );
   }
-  if (Number(otp) !== Number(user?.verification?.otp)) {
+  if ((user?.verification?.attempts ?? 0) >= MAX_OTP_ATTEMPTS) {
+    throw new AppError(
+      httpStatus.TOO_MANY_REQUESTS,
+      'Too many wrong attempts. Please request a new OTP',
+    );
+  }
+  if (
+    !user?.verification?.otp ||
+    Number(otp) !== Number(user?.verification?.otp)
+  ) {
+    await User.updateOne(
+      { _id: user?._id },
+      { $inc: { 'verification.attempts': 1 } },
+    );
     throw new AppError(httpStatus.BAD_REQUEST, 'OTP did not match');
   }
 
@@ -55,6 +68,7 @@ const verifyOtp = async (
       otp: 0,
       expiresAt: moment().add(3, 'minute'),
       status: true,
+      attempts: 0,
     },
   };
 
@@ -96,7 +110,7 @@ const verifyOtp = async (
 const resendOtp = async (email: string) => {
   const user = await User.findOne({ email });
 
-  if (!user) {
+  if (!user || user.isDeleted) {
     throw new AppError(httpStatus.BAD_REQUEST, 'User not found');
   }
 
@@ -112,6 +126,7 @@ const resendOtp = async (email: string) => {
           otp,
           expiresAt,
           status: false,
+          attempts: 0,
         },
       },
     },

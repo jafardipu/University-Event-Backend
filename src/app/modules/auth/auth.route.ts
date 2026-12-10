@@ -4,23 +4,27 @@ import validateRequest from '../../middleware/validateRequest';
 import { authValidation } from './auth.validation';
 import { USER_ROLE } from '../user/user.constants';
 import auth from '../../middleware/auth';
+import { authLimiter } from '../../middleware/rateLimiter';
 
 const router = Router();
 
 router.post(
   '/login',
+  authLimiter,
   validateRequest(authValidation.loginZodValidationSchema),
   authControllers.login,
 );
 
 router.post(
   '/login/admin',
+  authLimiter,
   validateRequest(authValidation.loginAdminZodValidationSchema),
   authControllers.loginAdmin,
 );
 
 router.post(
   '/login/staff',
+  authLimiter,
   validateRequest(authValidation.loginAdminZodValidationSchema),
   authControllers.loginStaff,
 );
@@ -46,11 +50,13 @@ router.patch(
 
 router.patch(
   '/forgot-password',
+  authLimiter,
   validateRequest(authValidation.forgotPasswordZodValidationSchema),
   authControllers.forgotPassword,
 );
 router.patch(
   '/reset-password',
+  authLimiter,
   validateRequest(authValidation.resetPasswordZodValidationSchema),
   authControllers.resetPassword,
 );

@@ -1,12 +1,34 @@
-// src/utils/firebase.ts
-// import admin from 'firebase-admin';
-// import serviceAccount from '../../../firebase.json';
+import admin from 'firebase-admin';
+import fs from 'fs';
+import path from 'path';
+import config from '../config';
 
-// if (!admin{
-//   admin.initialize.apps.length) App({
-//     credential: admin.credential.cert(serviceAccount as admin.ServiceAccount),
-//   });
-// }
+// The service-account key is read at runtime (never compiled into the build),
+// so the project builds without it. Path comes from FIREBASE_SERVICE_ACCOUNT_PATH,
+// falling back to the legacy location src/app/firebase/firebase.json.
+let initialized = false;
 
-// const firebaseAdmin = admin;
-// export default firebaseAdmin;
+export const getFirebaseAdmin = (): typeof admin | null => {
+  if (initialized) return admin;
+
+  const keyPath = path.resolve(
+    config.firebase_service_account_path ||
+      path.join(process.cwd(), 'src/app/firebase/firebase.json'),
+  );
+
+  if (!fs.existsSync(keyPath)) {
+    console.warn(
+      `Firebase key not found at ${keyPath}: push notifications are disabled.`,
+    );
+    return null;
+  }
+
+  const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+  if (!admin.apps.length) {
+    admin.initializeApp({
+      credential: admin.credential.cert(serviceAccount),
+    });
+  }
+  initialized = true;
+  return admin;
+};

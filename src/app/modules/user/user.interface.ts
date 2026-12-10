@@ -20,6 +20,7 @@ export interface IUser {
     otp: string | number;
     expiresAt: Date;
     status: boolean;
+    attempts?: number;
   };
   device: {
     ip: string;

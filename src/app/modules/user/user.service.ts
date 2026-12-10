@@ -5,6 +5,41 @@ import AppError from '../../error/AppError';
 import { IUser } from './user.interface';
 import { User } from './user.models';
 import QueryBuilder from '../../class/builder/QueryBuilder';
+import pick from '../../utils/pick';
+import bcrypt from 'bcrypt';
+import config from '../../config';
+import { USER_ROLE } from './user.constants';
+
+// Fields each kind of update may change. Anything else in the request body
+// (role, status, seat, password, verification, ...) is ignored.
+const REGISTER_FIELDS = ['name', 'phoneNumber', 'section', 'profile'];
+// fcmToken: the app refreshes its push token, or clears it (null) on logout
+const SELF_UPDATE_FIELDS = [
+  'name',
+  'phoneNumber',
+  'section',
+  'profile',
+  'fcmToken',
+];
+const ADMIN_UPDATE_FIELDS = [
+  'name',
+  'email',
+  'phoneNumber',
+  'section',
+  'seat',
+  'profile',
+  'role',
+  'status',
+  'password',
+];
+// Roles an admin may assign through the update endpoint
+const ASSIGNABLE_ROLES = [
+  USER_ROLE.user,
+  USER_ROLE.student,
+  USER_ROLE.faculty,
+  USER_ROLE.staff,
+];
+const ATTENDEE_ROLES = [USER_ROLE.user, USER_ROLE.student, USER_ROLE.faculty];
 
 export type IFilter = {
   searchTerm?: string;
@@ -35,6 +70,16 @@ const createUser = async (payload: IUser): Promise<IUser> => {
 
 // create staff role
 const createStaff = async (payload: IUser): Promise<IUser> => {
+  payload = {
+    ...(pick(payload as any, [
+      'name',
+      'email',
+      'password',
+      'phoneNumber',
+      'profile',
+    ]) as IUser),
+    verification: { otp: 0, status: true } as IUser['verification'],
+  };
   const isExist = await User.isUserExist(payload.email as string);
 
   if (isExist) {
@@ -89,7 +134,11 @@ const registerUser = async (email: string, payload: Partial<IUser>) => {
     );
   }
 
-  const updatedData = { ...payload, registeredAt: new Date() };
+  const updatedData = {
+    ...pick(payload as any, REGISTER_FIELDS),
+    fistTimeRegistered: true,
+    registeredAt: new Date(),
+  };
   const user = await User.findOneAndUpdate({ email }, updatedData, {
     new: true,
   });
@@ -194,6 +243,18 @@ const getAttendanceStats = async () => {
 const qrCodeScan = async (email: string) => {
   const user = await User.isUserExist(email);
 
+  if (!user || user.isDeleted) {
+    throw new AppError(
+      httpStatus.NOT_FOUND,
+      'No attendee found for this QR code',
+    );
+  }
+  if (!ATTENDEE_ROLES.includes(user.role)) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      'This QR code is not an attendee pass',
+    );
+  }
   if (user?.status === 'attended') {
     throw new AppError(httpStatus.BAD_REQUEST, 'User already checked in');
   }
@@ -205,8 +266,33 @@ const qrCodeScan = async (email: string) => {
   return result;
 };
 
+// Admin editing any user from the dashboard
 const updateUser = async (id: string, payload: Partial<IUser>) => {
-  const user = await User.findByIdAndUpdate(id, payload, { new: true });
+  const data: Partial<IUser> = pick(payload as any, ADMIN_UPDATE_FIELDS);
+  if (data.role && !ASSIGNABLE_ROLES.includes(data.role)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'This role can not be assigned');
+  }
+  if (data.password) {
+    // findByIdAndUpdate skips the save hook, so hash here
+    data.password = await bcrypt.hash(
+      data.password,
+      Number(config.bcrypt_salt_rounds),
+    );
+  } else {
+    delete data.password;
+  }
+  const user = await User.findByIdAndUpdate(id, data, { new: true });
+  if (!user) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'User updating failed');
+  }
+
+  return user;
+};
+
+// A signed-in user editing their own profile
+const updateMyProfile = async (id: string, payload: Partial<IUser>) => {
+  const data = pick(payload as any, SELF_UPDATE_FIELDS);
+  const user = await User.findByIdAndUpdate(id, data, { new: true });
   if (!user) {
     throw new AppError(httpStatus.BAD_REQUEST, 'User updating failed');
   }
@@ -235,6 +321,7 @@ export const userService = {
   getAllStaff,
   getUserById,
   updateUser,
+  updateMyProfile,
   deleteUser,
   registerUser,
   qrCodeScan,

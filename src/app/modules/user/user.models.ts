@@ -52,10 +52,9 @@ const userSchema: Schema<IUser> = new Schema(
       type: String,
       default: null,
     },
+    // unique only among users that actually have a seat (staff/admin have none)
     seat: {
       type: String,
-      default: null,
-      unique: true,
     },
     fistTimeRegistered: {
       type: Boolean,
@@ -85,6 +84,10 @@ const userSchema: Schema<IUser> = new Schema(
         type: Boolean,
         default: false,
       },
+      attempts: {
+        type: Number,
+        default: 0,
+      },
     },
     device: {
       ip: {
@@ -110,12 +113,29 @@ const userSchema: Schema<IUser> = new Schema(
   },
   {
     timestamps: true,
+    toJSON: {
+      // Never send secrets to any client, whatever endpoint returns a user
+      transform: (_doc, ret: any) => {
+        delete ret.password;
+        if (ret.verification) {
+          delete ret.verification.otp;
+          delete ret.verification.expiresAt;
+          delete ret.verification.attempts;
+        }
+        return ret;
+      },
+    },
   },
+);
+
+userSchema.index(
+  { seat: 1 },
+  { unique: true, partialFilterExpression: { seat: { $type: 'string' } } },
 );
 
 userSchema.pre('save', async function (next) {
   const user = this;
-  if (this?.password) {
+  if (this.isModified('password') && this?.password) {
     user.password = await bcrypt.hash(
       user?.password!,
       Number(config.bcrypt_salt_rounds),

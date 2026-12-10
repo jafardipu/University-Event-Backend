@@ -6,19 +6,7 @@ import QueryBuilder from '../../class/builder/QueryBuilder';
 import { getAllFcmTokens, sendNotification } from './announcements.utils';
 
 const createAnnouncements = async (payload: IAnnouncements) => {
-  const fcmTokens = await getAllFcmTokens();
-
-  if (fcmTokens.length) {
-    const sendAnnouncement = await sendNotification(fcmTokens, payload);
-
-    if (!sendAnnouncement.successCount) {
-      throw new AppError(
-        httpStatus.BAD_REQUEST,
-        'Failed to send announcements',
-      );
-    }
-  }
-
+  // Save first, so the announcement is visible in the app even if push delivery fails
   const result = await Announcements.create(payload);
   if (!result) {
     throw new AppError(
@@ -27,7 +15,13 @@ const createAnnouncements = async (payload: IAnnouncements) => {
     );
   }
 
-  return result;
+  const fcmTokens = await getAllFcmTokens();
+  const push = await sendNotification(fcmTokens, payload);
+
+  return {
+    ...result.toObject(),
+    push,
+  };
 };
 
 const getAllAnnouncements = async (query: Record<string, any>) => {
